@@ -1,0 +1,38 @@
+# Deny everything by default
+*
+
+# Project documentation
+!/.gitignore
+!/README.md
+!/README.pt-BR.md
+!/LICENSE
+!/CREDITS.md
+!/CHANGELOG.md
+!/CHANGELOG.pt-BR.md
+!/CONTRIBUTING.md
+
+# Development tools
+!/tools/
+/tools/*
+!/tools/*.py
+!/tools/*.s
+
+# Configuration
+!/config/
+/config/*
+!/config/*.json
+
+# Technical documentation
+!/docs/
+/docs/*
+!/docs/*.md
+
+# Reference guides
+!/guides/
+/guides/*
+!/guides/*.png
+
+# Distribution patches
+!/patches/
+/patches/*
+!/patches/*.xdelta

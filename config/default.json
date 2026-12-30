@@ -1,0 +1,11 @@
+{
+    "cpu_hand_size": 5,
+    "duelist_overrides": {},
+    "star_chips": {
+        "S": 100,
+        "A": 75,
+        "B": 50,
+        "C": 25,
+        "D": 10
+    }
+}

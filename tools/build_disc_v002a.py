@@ -1,0 +1,183 @@
+from pathlib import Path
+import hashlib
+import shutil
+import struct
+
+PROJECT = Path.home() / "Projetos/YuGiOh-FairDuel"
+
+SOURCE = PROJECT / "modified/FairDuel-v0.0.1.bin"
+OUTPUT = PROJECT / "modified/FairDuel-v0.0.2a.bin"
+
+ORIGINAL = PROJECT / "extracted/SLUS_014.11"
+MODIFIED = PROJECT / "modified/SLUS_014.11"
+
+START_LBA = 24
+RAW_SIZE = 2352
+DATA_SIZE = 2048
+
+# Algoritmos EDC/ECC ja validados na v0.0.1.
+edc_lut = []
+ecc_f = [0] * 256
+ecc_b = [0] * 256
+
+for i in range(256):
+    j = (i << 1) ^ (0x11D if i & 0x80 else 0)
+    ecc_f[i] = j
+    ecc_b[i ^ j] = i
+
+    edc = i
+    for _ in range(8):
+        edc = (edc >> 1) ^ (
+            0xD8018001 if edc & 1 else 0
+        )
+
+    edc_lut.append(edc)
+
+def compute_edc(data):
+    edc = 0
+
+    for value in data:
+        edc = (
+            (edc >> 8)
+            ^ edc_lut[(edc ^ value) & 0xFF]
+        )
+
+    return edc
+
+def compute_ecc(src, major_count, minor_count,
+                major_mult, minor_inc):
+
+    size = major_count * minor_count
+    dest = bytearray(major_count * 2)
+
+    for major in range(major_count):
+        index = (
+            (major >> 1) * major_mult
+            + (major & 1)
+        )
+
+        a = 0
+        b = 0
+
+        for _ in range(minor_count):
+            value = src[index]
+            index = (index + minor_inc) % size
+
+            a ^= value
+            b ^= value
+            a = ecc_f[a]
+
+        a = ecc_b[ecc_f[a] ^ b]
+
+        dest[major] = a
+        dest[major + major_count] = a ^ b
+
+    return dest
+
+def rebuild_sector(sector):
+    sector = bytearray(sector)
+
+    assert sector[15] == 2
+    assert not sector[18] & 0x20
+    assert sector[16:20] == sector[20:24]
+
+    struct.pack_into(
+        "<I", sector, 2072,
+        compute_edc(sector[16:2072])
+    )
+
+    header = sector[12:16]
+    sector[12:16] = bytes(4)
+
+    sector[2076:2248] = compute_ecc(
+        sector[12:2076], 86, 24, 2, 86
+    )
+
+    sector[2248:2352] = compute_ecc(
+        sector[12:2248], 52, 43, 86, 88
+    )
+
+    sector[12:16] = header
+
+    return sector
+
+print("===== FAIR DUEL v0.0.2a =====")
+
+old = ORIGINAL.read_bytes()
+new = MODIFIED.read_bytes()
+
+assert hashlib.sha256(old).hexdigest() == (
+    "84a54ed74f3d0edd6d81380839f7e4ef5"
+    "bfb21ecea18be9a062bd6bfa5a45c88"
+)
+
+assert hashlib.sha256(new).hexdigest() == (
+    "6fbde699ee51cf47fe51d86068b7ac82f"
+    "dbf63bdeca4313a259ff87260c0d13d"
+)
+
+assert len(old) == len(new)
+assert len(old) % DATA_SIZE == 0
+assert SOURCE.is_file()
+
+patches = []
+
+with SOURCE.open("rb") as disc:
+
+    for offset in range(0, len(old), DATA_SIZE):
+
+        before = old[offset:offset + DATA_SIZE]
+        after = new[offset:offset + DATA_SIZE]
+
+        if before == after:
+            continue
+
+        lba = START_LBA + offset // DATA_SIZE
+        position = lba * RAW_SIZE
+
+        disc.seek(position)
+        sector = disc.read(RAW_SIZE)
+
+        assert len(sector) == RAW_SIZE
+        assert sector[24:2072] == before
+        assert rebuild_sector(sector) == sector
+
+        patched = bytearray(sector)
+        patched[24:2072] = after
+        patched = rebuild_sector(patched)
+
+        patches.append((position, patched))
+
+        print(f"Setor LBA {lba}: validado")
+
+assert len(patches) == 2
+
+print("Copiando imagem v0.0.1...")
+
+shutil.copyfile(SOURCE, OUTPUT)
+
+with OUTPUT.open("r+b") as disc:
+    for position, sector in patches:
+        disc.seek(position)
+        disc.write(sector)
+
+    for position, sector in patches:
+        disc.seek(position)
+        assert disc.read(RAW_SIZE) == sector
+
+assert OUTPUT.stat().st_size == SOURCE.stat().st_size
+
+cue = OUTPUT.with_suffix(".cue")
+
+cue.write_text(
+    f'FILE "{OUTPUT.name}" BINARY\n'
+    '  TRACK 01 MODE2/2352\n'
+    '    INDEX 01 00:00:00\n'
+)
+
+print()
+print("===== IMAGEM CONCLUIDA =====")
+print("BIN:", OUTPUT)
+print("CUE:", cue)
+print("Setores modificados:", len(patches))
+print("Tamanho:", OUTPUT.stat().st_size)
